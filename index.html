@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>민정T 체크인</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-512.png">
+<meta name="theme-color" content="#1a2437">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="민정T">
+<style>
+  html, body { margin: 0; height: 100%; background: #fff; overflow: hidden; }
+  #app { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; }
+  #bar { position: fixed; left: 12px; right: 12px; top: calc(10px + env(safe-area-inset-top)); z-index: 5; display: none;
+    align-items: center; gap: 10px; padding: 12px 12px 12px 16px; border-radius: 16px; background: #1a2437; color: #fff;
+    font: 15px/1.45 -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
+  #bar.show { display: flex; }
+  #bar .t { flex: 1; min-width: 0; }
+  #bar small { display: block; opacity: .75; font-size: 13px; }
+  #bar button { border: 0; border-radius: 999px; font: inherit; font-weight: 700; cursor: pointer; }
+  #go { background: #e8674f; color: #fff; padding: 9px 14px; white-space: nowrap; }
+  #x { background: transparent; color: #fff; opacity: .7; padding: 6px 8px; font-size: 18px; line-height: 1; }
+</style>
+<script src="config.js"></script>
+</head>
+<body>
+<iframe id="app" title="민정T 체크인" allow="clipboard-read; clipboard-write; autoplay"></iframe>
+<div id="bar" role="status"><div class="t" id="msg"></div><button id="go" type="button">알림 받기</button><button id="x" type="button" aria-label="닫기">×</button></div>
+<script type="module">
+const C = self.MJT, $ = id => document.getElementById(id);
+$('app').src = C.exec + location.search;                 // ?view=teacher 같은 주소 꼬리는 그대로 넘긴다
+
+const ua = navigator.userAgent;
+const isIOS = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const canPush = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const store = { get: k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
+let me = store.get('mjt-me');
+
+function show(html, btn) {
+  if ((store.get('mjt-later') || 0) > Date.now()) return;
+  $('msg').innerHTML = html;
+  $('go').style.display = btn ? '' : 'none';
+  $('bar').classList.add('show');
+}
+const hide = () => $('bar').classList.remove('show');
+$('x').onclick = () => { hide(); store.set('mjt-later', Date.now() + 3 * 864e5); };   // 「나중에」 = 사흘 동안 안 묻는다
+$('go').onclick = async () => {
+  $('go').disabled = true; $('go').textContent = '켜는 중';
+  try {
+    const p = await Notification.requestPermission();
+    if (p === 'granted') { await register(true); hide(); }
+    else show('알림이 꺼져 있어요<small>핸드폰 설정에서 이 앱 알림을 켜 주세요</small>', false);
+  } catch (e) { show('알림을 켜지 못했어요<small>' + String(e && e.message || e).slice(0, 80) + '</small>', false); }
+  $('go').disabled = false; $('go').textContent = '알림 받기';
+};
+
+let fb = null;
+async function messaging() {
+  if (fb) return fb;
+  const [{ initializeApp }, M] = await Promise.all([import(C.sdk + 'firebase-app.js'), import(C.sdk + 'firebase-messaging.js')]);
+  const reg = await navigator.serviceWorker.register('firebase-messaging-sw.js');
+  await navigator.serviceWorker.ready;
+  const m = M.getMessaging(initializeApp(C.fb));
+  M.onMessage(m, p => {                                    // 앱을 보고 있을 때 온 알림도 위에 띄운다
+    const n = p.notification || {};
+    reg.showNotification(n.title || '민정T 체크인', { body: n.body || '', icon: 'icon-192.png' });
+  });
+  return (fb = { m, reg, getToken: M.getToken });
+}
+function device() {
+  return (isIOS ? '아이폰' : /Android/.test(ua) ? '안드로이드' : 'PC') + (standalone ? ' 앱' : ' 브라우저');
+}
+async function register(loud) {
+  if (!me || !me.cls || !me.tok) return;
+  const f = await messaging();
+  const fcm = await f.getToken(f.m, { vapidKey: C.vapid, serviceWorkerRegistration: f.reg });
+  if (!fcm) throw new Error('기기 토큰을 받지 못했어요');
+  const key = me.cls + '|' + me.name + '|' + fcm;
+  if (!loud && store.get('mjt-reg') === key) return;
+  const r = await fetch(C.exec, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ pushReg: { cls: me.cls, name: me.name, tok: me.tok, fcm, ua: device() } }) }).then(x => x.json());
+  if (!r.ok) throw new Error(r.error === 'TOKEN' ? '다시 로그인한 뒤 눌러 주세요' : '등록하지 못했어요');
+  store.set('mjt-reg', key);
+}
+function sync() {
+  if (!me) return hide();
+  if (isIOS && !standalone) return show('아이폰은 홈 화면에 추가해야 알림이 와요<small>공유 버튼 → 「홈 화면에 추가」 → 그 아이콘으로 열어요</small>', false);
+  if (!canPush) return;
+  if (Notification.permission === 'granted') return register(false).catch(() => {});
+  if (Notification.permission === 'default') show('숙제 알림을 받을까요?<small>선생님이 보내는 알림이 핸드폰에 떠요</small>', true);
+}
+window.addEventListener('message', e => {
+  if (!/^https:\/\/[\w-]+\.googleusercontent\.com$/.test(e.origin)) return;   // 앱(구글 스크립트 화면)에서 온 말만 듣는다
+  const d = e.data || {};
+  if (d.t === 'mjt-login' && d.cls && d.name && d.tok) { me = { cls: d.cls, name: d.name, tok: d.tok }; store.set('mjt-me', me); sync(); }
+  if (d.t === 'mjt-logout') { me = null; store.set('mjt-me', null); hide(); }
+});
+</script>
+</body>
+</html>
