@@ -86,19 +86,23 @@ async function register(loud) {
   if (!r.ok) throw new Error(r.error === 'TOKEN' ? '다시 로그인한 뒤 눌러 주세요' : '등록하지 못했어요');
   store.set('mjt-reg', key);
 }
+const inApp = /KAKAOTALK|NAVER\(inapp|Instagram|FBAN|FBAV|Line\/|DaumApps|everytimeApp|; wv\)/i.test(ua);
 function sync() {
-  if (!me) return hide();
-  if (isIOS && !standalone) return show('아이폰은 홈 화면에 추가해야 알림이 와요<small>공유 버튼 → 「홈 화면에 추가」 → 그 아이콘으로 열어요</small>', false);
-  if (!canPush) return;
-  if (Notification.permission === 'granted') return register(false).catch(() => {});
-  if (Notification.permission === 'default') show('숙제 알림을 받을까요?<small>선생님이 보내는 알림이 핸드폰에 떠요</small>', true);
+  if (inApp) return show('여기선 알림을 켤 수 없어요<small>' + (isIOS ? '오른쪽 아래 메뉴 → 「Safari로 열기」 → 홈 화면에 추가' : '오른쪽 위 메뉴 → 「다른 브라우저로 열기」(크롬)') + '</small>', false);
+  if (isIOS && !standalone) return show('아이폰은 홈 화면에 추가해야 알림이 와요<small>사파리 아래 공유 버튼 → 「홈 화면에 추가」 → 그 아이콘으로 열어요</small>', false);
+  if (!canPush) return show('이 브라우저는 알림이 안 돼요<small>' + (isIOS ? '아이폰 iOS 16.4 이상 · 홈 화면 아이콘으로 열어 주세요' : '크롬으로 열어 주세요') + '</small>', false);
+  if (!me) return hide();                                  // 알림 허용은 로그인한 뒤에 묻는다
+  if (Notification.permission === 'granted') { hide(); return register(false).catch(e => show('알림 등록이 안 됐어요<small>' + String(e && e.message || e).slice(0, 80) + '</small>', false)); }
+  if (Notification.permission === 'denied') return show('알림이 꺼져 있어요<small>' + (isIOS ? '설정 → 알림 → 민정T → 허용' : '주소창 왼쪽 자물쇠 → 알림 → 허용') + '</small>', false);
+  show('숙제 알림을 받을까요?<small>선생님이 보내는 알림이 핸드폰에 떠요</small>', true);
 }
 window.addEventListener('message', e => {
   if (!/^https:\/\/[\w-]+\.googleusercontent\.com$/.test(e.origin)) return;   // 앱(구글 스크립트 화면)에서 온 말만 듣는다
   const d = e.data || {};
   if (d.t === 'mjt-login' && d.cls && d.name && d.tok) { me = { cls: d.cls, name: d.name, tok: d.tok }; store.set('mjt-me', me); sync(); }
-  if (d.t === 'mjt-logout') { me = null; store.set('mjt-me', null); hide(); }
+  if (d.t === 'mjt-logout') { me = null; store.set('mjt-me', null); sync(); }
 });
+sync();                                                    // 로그인 전에도 이 기기에서 알림이 되는지부터 알려 준다
 </script>
 </body>
 </html>
