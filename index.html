@@ -22,6 +22,10 @@
   #bar small { display: block; opacity: .75; font-size: 13px; }
   #bar button { border: 0; border-radius: 999px; font: inherit; font-weight: 700; cursor: pointer; }
   #go { background: #e8674f; color: #fff; padding: 9px 14px; white-space: nowrap; }
+  #bar .dg { opacity: .45; font-size: 11px; margin-top: 2px; }
+  #bell { position: fixed; right: 12px; top: calc(10px + env(safe-area-inset-top)); z-index: 5; display: none; border: 0; border-radius: 999px;
+    background: #e8674f; color: #fff; font: 700 13px/1 -apple-system, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif; padding: 8px 12px; box-shadow: 0 4px 12px rgba(0,0,0,.2); }
+  #bell.show { display: block; }
   #x { background: transparent; color: #fff; opacity: .7; padding: 6px 8px; font-size: 18px; line-height: 1; }
 </style>
 <script src="config.js"></script>
@@ -29,6 +33,7 @@
 <body>
 <iframe id="app" title="민정T 체크인" allow="clipboard-read; clipboard-write; autoplay"></iframe>
 <div id="bar" role="status"><div class="t" id="msg"></div><button id="go" type="button">알림 받기</button><button id="x" type="button" aria-label="닫기">×</button></div>
+<button id="bell" type="button">알림 켜기</button>
 <script type="module">
 const C = self.MJT, $ = id => document.getElementById(id);
 $('app').src = C.exec + location.search;                 // ?view=teacher 같은 주소 꼬리는 그대로 넘긴다
@@ -36,23 +41,29 @@ $('app').src = C.exec + location.search;                 // ?view=teacher 같은
 const ua = navigator.userAgent;
 const isIOS = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const inApp = /KAKAOTALK|NAVER\(inapp|Instagram|FBAN|FBAV|Line\/|DaumApps|everytimeApp|; wv\)/i.test(navigator.userAgent);
 const canPush = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 const store = { get: k => { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
 let me = store.get('mjt-me');
 
+const diag = () => '<div class="dg">' + (isIOS ? '아이폰' : /Android/.test(ua) ? '안드로이드' : 'PC') + (standalone ? ' · 홈 화면 앱' : ' · 브라우저') + (inApp ? ' · 앱 안 브라우저' : '') + (canPush ? '' : ' · 알림 기능 없음') + (me ? ' · ' + me.name : ' · 로그인 전') + ' · v3</div>';
+let forced = false;
 function show(html, btn) {
-  if ((store.get('mjt-later') || 0) > Date.now()) return;
-  $('msg').innerHTML = html;
+  $('bell').classList.remove('show');
+  if (btn && !forced && (store.get('mjt-later') || 0) > Date.now()) { $('bell').classList.add('show'); return hide(); }   // 「나중에」를 눌렀으면 작은 「알림 켜기」만
+  $('msg').innerHTML = html + diag();
   $('go').style.display = btn ? '' : 'none';
   $('bar').classList.add('show');
 }
 const hide = () => $('bar').classList.remove('show');
-$('x').onclick = () => { hide(); store.set('mjt-later', Date.now() + 3 * 864e5); };   // 「나중에」 = 사흘 동안 안 묻는다
+$('x').onclick = () => { hide(); forced = false; store.set('mjt-later', Date.now() + 3 * 864e5); if (state !== 'ok') $('bell').classList.add('show'); };   // 「나중에」 = 사흘 동안 크게 안 묻는다
+$('bell').onclick = () => { forced = true; sync(); };
+let state = '';
 $('go').onclick = async () => {
   $('go').disabled = true; $('go').textContent = '켜는 중';
   try {
     const p = await Notification.requestPermission();
-    if (p === 'granted') { await register(true); hide(); }
+    if (p === 'granted') { await register(true); state = 'ok'; show('알림이 켜졌어요<small>이제 선생님 알림이 이 핸드폰에 와요</small>', false); setTimeout(hide, 4000); }
     else show('알림이 꺼져 있어요<small>핸드폰 설정에서 이 앱 알림을 켜 주세요</small>', false);
   } catch (e) { show('알림을 켜지 못했어요<small>' + String(e && e.message || e).slice(0, 80) + '</small>', false); }
   $('go').disabled = false; $('go').textContent = '알림 받기';
@@ -86,13 +97,12 @@ async function register(loud) {
   if (!r.ok) throw new Error(r.error === 'TOKEN' ? '다시 로그인한 뒤 눌러 주세요' : '등록하지 못했어요');
   store.set('mjt-reg', key);
 }
-const inApp = /KAKAOTALK|NAVER\(inapp|Instagram|FBAN|FBAV|Line\/|DaumApps|everytimeApp|; wv\)/i.test(ua);
 function sync() {
   if (inApp) return show('여기선 알림을 켤 수 없어요<small>' + (isIOS ? '오른쪽 아래 메뉴 → 「Safari로 열기」 → 홈 화면에 추가' : '오른쪽 위 메뉴 → 「다른 브라우저로 열기」(크롬)') + '</small>', false);
   if (isIOS && !standalone) return show('아이폰은 홈 화면에 추가해야 알림이 와요<small>사파리 아래 공유 버튼 → 「홈 화면에 추가」 → 그 아이콘으로 열어요</small>', false);
   if (!canPush) return show('이 브라우저는 알림이 안 돼요<small>' + (isIOS ? '아이폰 iOS 16.4 이상 · 홈 화면 아이콘으로 열어 주세요' : '크롬으로 열어 주세요') + '</small>', false);
   if (!me) return hide();                                  // 알림 허용은 로그인한 뒤에 묻는다
-  if (Notification.permission === 'granted') { hide(); return register(false).catch(e => show('알림 등록이 안 됐어요<small>' + String(e && e.message || e).slice(0, 80) + '</small>', false)); }
+  if (Notification.permission === 'granted') { hide(); $('bell').classList.remove('show'); return register(false).then(() => { state = 'ok'; }).catch(e => show('알림 등록이 안 됐어요<small>' + String(e && e.message || e).slice(0, 80) + '</small>', false)); }
   if (Notification.permission === 'denied') return show('알림이 꺼져 있어요<small>' + (isIOS ? '설정 → 알림 → 민정T → 허용' : '주소창 왼쪽 자물쇠 → 알림 → 허용') + '</small>', false);
   show('숙제 알림을 받을까요?<small>선생님이 보내는 알림이 핸드폰에 떠요</small>', true);
 }
